@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Gera "Second Take.app", o instalador .dmg e um .zip em dist/.
-# Uso: scripts/build_macos.sh [--install]   (--install copia o app para /Applications)
+# Uso: scripts/build_macos.sh [--install] [--appstore]
+#   --install   copia o app para /Applications
+#   --appstore  versão da Mac App Store (ver "Mac App Store" abaixo)
+#
+# ffmpeg embutido (opcional): SECONDTAKE_FFMPEG_DIR=pasta com ffmpeg e ffprobe (build LGPL, ver
+#   scripts/build_ffmpeg.sh). Vão para Contents/MacOS; o app usa esses antes do Homebrew.
 #
 # Assinatura e notarização (opcionais; sem elas o build é ad-hoc, como antes):
 #   SECONDTAKE_SIGN_ID="Developer ID Application: Nome (TEAMID)"   (ou o hash SHA-1 da identidade)
@@ -12,6 +17,17 @@
 #   assina, notariza e grampeia o .dmg. SECONDTAKE_REQUIRE_NOTARIZATION=1 faz o build falhar
 #   se faltar algo (usado no release.yml).
 #
+# Mac App Store (--appstore): app no App Sandbox, sem updater (sinalizador secondtake_flavor),
+#   sem .dmg/.zip e sem notarização.
+#   Com SECONDTAKE_MAS_PROFILE=perfil.provisionprofile: assina com SECONDTAKE_MAS_APP_ID
+#     (padrão "Apple Distribution") e gera dist/SecondTake-<v>-macOS-AppStore.pkg assinado com
+#     SECONDTAKE_MAS_INSTALLER_ID (padrão "3rd Party Mac Developer Installer"). Esse app só abre
+#     instalado pelo TestFlight/loja. SECONDTAKE_BUILD_NUMBER = CFBundleVersion (padrão: data/hora UTC).
+#     SECONDTAKE_MAS_UPLOAD=1 + APPLE_API_KEY_ID/APPLE_API_ISSUER_ID (+ API_PRIVATE_KEYS_DIR com o
+#     AuthKey_<id>.p8) valida e envia o .pkg ao App Store Connect.
+#   Sem perfil: teste local do sandbox. Assina com SECONDTAKE_SIGN_ID (ou ad-hoc) e os
+#     entitlements da loja, e aceita --install, para conferir arquivos/pastas antes do TestFlight.
+#
 # Todo o trabalho (PyInstaller, Info.plist, assinatura, .zip e .dmg) acontece numa pasta
 # temporária no disco interno (APFS). Assim o build funciona com o projeto num SSD exFAT,
 # numa pasta do iCloud ou em qualquer volume que acrescente atributos/arquivos "._*" e
@@ -20,10 +36,35 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 
+INSTALL=0
+APPSTORE=0
+for arg in "$@"; do
+  case "$arg" in
+    --install) INSTALL=1 ;;
+    --appstore) APPSTORE=1 ;;
+    *) echo "Opção desconhecida: $arg" >&2; exit 2 ;;
+  esac
+done
+
 APP_NAME="Second Take"
 BUNDLE_ID="br.com.super8.secondtake"
 SIGN_ID="${SECONDTAKE_SIGN_ID:--}"   # "-" = assinatura ad-hoc
 ENTITLEMENTS="$ROOT/scripts/entitlements.plist"
+
+MAS_PROFILE="${SECONDTAKE_MAS_PROFILE:-}"
+MAS_SUBMIT=0
+if [ "$APPSTORE" = "1" ]; then
+  if [ -n "$MAS_PROFILE" ]; then
+    [ -f "$MAS_PROFILE" ] || { echo "Erro: perfil não encontrado: $MAS_PROFILE" >&2; exit 1; }
+    MAS_SUBMIT=1
+    SIGN_ID="${SECONDTAKE_MAS_APP_ID:-Apple Distribution}"
+    MAS_INSTALLER_ID="${SECONDTAKE_MAS_INSTALLER_ID:-3rd Party Mac Developer Installer}"
+    if [ "$INSTALL" = "1" ]; then
+      echo "Aviso: app assinado para a loja só abre instalado pelo TestFlight; --install ignorado." >&2
+      INSTALL=0
+    fi
+  fi
+fi
 
 NOTARY=()
 HAVE_NOTARY=0
@@ -33,7 +74,9 @@ elif [ -n "${SECONDTAKE_NOTARY_PROFILE:-}" ]; then
   NOTARY=(--keychain-profile "$SECONDTAKE_NOTARY_PROFILE"); HAVE_NOTARY=1
 fi
 NOTARIZE=0
-if [ "$SIGN_ID" != "-" ] && [ "$HAVE_NOTARY" = "1" ]; then
+if [ "$APPSTORE" = "1" ]; then
+  :   # a loja não usa notarização: a Apple assina o que ela distribui
+elif [ "$SIGN_ID" != "-" ] && [ "$HAVE_NOTARY" = "1" ]; then
   NOTARIZE=1
 elif [ "${SECONDTAKE_REQUIRE_NOTARIZATION:-0}" = "1" ]; then
   echo "Erro: SECONDTAKE_REQUIRE_NOTARIZATION=1, mas falta a identidade Developer ID ou a credencial do notarytool." >&2
@@ -48,6 +91,7 @@ python3 -m pip install -q --no-deps -e .
 VERSION=$(python3 -c "import secondtake; print(secondtake.__version__)")
 ARCH=$(uname -m)
 BASENAME="SecondTake-$VERSION-macOS-$ARCH"
+[ "$APPSTORE" = "1" ] && BASENAME="SecondTake-$VERSION-macOS-AppStore"
 
 # ---------------------------------------------------------------- pasta de trabalho no disco interno
 WORK=$(mktemp -d /tmp/secondtake-build.XXXXXX)
@@ -71,12 +115,20 @@ fi
 ICON=()
 [ -f "$ICNS" ] && ICON=(--icon "$ICNS")
 
+# ---------------------------------------------------------------- sinalizador da Mac App Store
+FLAVOR=()
+if [ "$APPSTORE" = "1" ]; then
+  mkdir -p "$WORK/flavor"
+  printf "FLAVOR = 'appstore'\n" > "$WORK/flavor/secondtake_flavor.py"
+  FLAVOR=(--paths "$WORK/flavor" --hidden-import secondtake_flavor)
+fi
+
 # ---------------------------------------------------------------- PyInstaller (work, dist e .spec no disco interno)
 python3 -m PyInstaller --windowed --noconfirm --clean \
   --name "$APP_NAME" --paths "$ROOT/src" --collect-submodules secondtake \
   --collect-data customtkinter --collect-data secondtake --collect-all tkinterdnd2 \
   --hidden-import PIL._tkinter_finder \
-  --osx-bundle-identifier "$BUNDLE_ID" \
+  --osx-bundle-identifier "$BUNDLE_ID" ${FLAVOR[@]+"${FLAVOR[@]}"} \
   --workpath "$WORK/pyi-build" --distpath "$WORK/dist" --specpath "$WORK" \
   ${ICON[@]+"${ICON[@]}"} "$ROOT/scripts/secondtake_app.py"
 
@@ -84,8 +136,11 @@ APP="$WORK/dist/$APP_NAME.app"
 PLIST="$APP/Contents/Info.plist"
 
 # ---------------------------------------------------------------- Info.plist
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$PLIST" || true
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$PLIST" || true
+# o PyInstaller nem sempre grava as duas chaves: apaga e recria (Set falha em chave que não existe)
+for KEY in CFBundleShortVersionString CFBundleVersion; do
+  /usr/libexec/PlistBuddy -c "Delete :$KEY" "$PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :$KEY string $VERSION" "$PLIST"
+done
 /usr/libexec/PlistBuddy -c "Add :NSHumanReadableCopyright string 'Copyright © 2026 Super8 Produtora · GPL v3'" "$PLIST" 2>/dev/null \
   || /usr/libexec/PlistBuddy -c "Set :NSHumanReadableCopyright 'Copyright © 2026 Super8 Produtora · GPL v3'" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :LSApplicationCategoryType string public.app-category.video" "$PLIST" 2>/dev/null || true
@@ -108,7 +163,61 @@ done
 /usr/libexec/PlistBuddy -c "Add :CFBundleLocalizations array" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleLocalizations:0 string en" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleLocalizations:1 string pt-BR" "$PLIST"
+
+if [ "$APPSTORE" = "1" ]; then
+  # o número do build precisa crescer a cada envio, mesmo com a mesma versão
+  BUILD_NUMBER="${SECONDTAKE_BUILD_NUMBER:-$(date -u +%y%m%d%H%M)}"
+  /usr/libexec/PlistBuddy -c "Delete :CFBundleVersion" "$PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $BUILD_NUMBER" "$PLIST"
+  /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST" 2>/dev/null \
+    || /usr/libexec/PlistBuddy -c "Set :ITSAppUsesNonExemptEncryption false" "$PLIST"
+  /usr/libexec/PlistBuddy -c "Delete :LSMinimumSystemVersion" "$PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 11.0" "$PLIST"
+  echo "Mac App Store: versão $VERSION, build $BUILD_NUMBER"
+fi
 plutil -lint "$PLIST" "$RES/en.lproj/InfoPlist.strings" "$RES/pt-BR.lproj/InfoPlist.strings" >/dev/null
+
+# ---------------------------------------------------------------- ffmpeg embutido (LGPL)
+if [ -n "${SECONDTAKE_FFMPEG_DIR:-}" ]; then
+  for b in ffmpeg ffprobe; do
+    [ -x "$SECONDTAKE_FFMPEG_DIR/$b" ] || { echo "Erro: falta $SECONDTAKE_FFMPEG_DIR/$b" >&2; exit 1; }
+    ditto "$SECONDTAKE_FFMPEG_DIR/$b" "$APP/Contents/MacOS/$b"
+  done
+  mkdir -p "$RES/ffmpeg"
+  for f in LICENSE.md COPYING.LGPLv2.1 BUILD.txt; do
+    [ -f "$SECONDTAKE_FFMPEG_DIR/$f" ] && cp "$SECONDTAKE_FFMPEG_DIR/$f" "$RES/ffmpeg/$f"
+  done
+  echo "ffmpeg embutido: $("$APP/Contents/MacOS/ffmpeg" -hide_banner -version | head -1)"
+elif [ "$APPSTORE" = "1" ]; then
+  echo "Aviso: sem SECONDTAKE_FFMPEG_DIR; a versão da loja fica sem prévia e sem verificação." >&2
+fi
+
+# ---------------------------------------------------------------- entitlements da Mac App Store
+if [ "$APPSTORE" = "1" ]; then
+  ENTITLEMENTS="$WORK/mas-app.plist"
+  HELPER_ENT="$WORK/mas-helper.plist"
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.app-sandbox bool true" "$ENTITLEMENTS" >/dev/null
+  # pastas escolhidas no painel ou soltas na janela; Filmes = pasta de saída padrão
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.files.user-selected.read-write bool true" "$ENTITLEMENTS"
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.assets.movies.read-write bool true" "$ENTITLEMENTS"
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.allow-unsigned-executable-memory bool true" "$ENTITLEMENTS"
+  if [ "$MAS_SUBMIT" = "1" ]; then
+    PROFILE_PLIST="$WORK/profile.plist"
+    security cms -D -i "$MAS_PROFILE" > "$PROFILE_PLIST"
+    TEAM_ID=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$PROFILE_PLIST")
+    PROFILE_APPID=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$PROFILE_PLIST")
+    if [ "$PROFILE_APPID" != "$TEAM_ID.$BUNDLE_ID" ]; then
+      echo "Erro: o perfil é de $PROFILE_APPID, não de $TEAM_ID.$BUNDLE_ID." >&2; exit 1
+    fi
+    /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $TEAM_ID.$BUNDLE_ID" "$ENTITLEMENTS"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string $TEAM_ID" "$ENTITLEMENTS"
+    cp "$MAS_PROFILE" "$APP/Contents/embedded.provisionprofile"
+  fi
+  # executáveis auxiliares (ffmpeg/ffprobe) herdam o sandbox do app
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.app-sandbox bool true" "$HELPER_ENT" >/dev/null
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.inherit bool true" "$HELPER_ENT"
+  plutil -lint "$ENTITLEMENTS" "$HELPER_ENT" >/dev/null
+fi
 
 # ---------------------------------------------------------------- limpeza antes de assinar
 # Arquivos "._*" (AppleDouble) vêm de dados lidos de exFAT/NTFS/SMB; atributos estendidos
@@ -118,7 +227,13 @@ find "$APP" -name '.DS_Store' -type f -delete
 xattr -cr "$APP"
 
 # ---------------------------------------------------------------- assinatura de dentro para fora (sem --deep)
-if [ "$SIGN_ID" = "-" ]; then
+if [ "$APPSTORE" = "1" ]; then
+  echo "Assinatura (Mac App Store, sandbox): $SIGN_ID"
+  if [ "$SIGN_ID" = "-" ]; then TS=(--timestamp=none); else TS=(--timestamp --options runtime); fi
+  sign() { codesign --force --sign "$SIGN_ID" "${TS[@]}" "$@"; }
+  # o executável principal (o próprio .app) leva os entitlements do app; os outros, só herdam o sandbox
+  sign_exe() { if [ "$1" = "$APP" ]; then sign --entitlements "$ENTITLEMENTS" "$@"; else sign --entitlements "$HELPER_ENT" "$@"; fi; }
+elif [ "$SIGN_ID" = "-" ]; then
   echo "Assinatura: ad-hoc"
   sign() { codesign --force --sign - --timestamp=none "$@"; }
   sign_exe() { sign "$@"; }
@@ -185,9 +300,37 @@ if [ "$NOTARIZE" = "1" ]; then
   spctl --assess --type execute --verbose=2 "$APP"
 fi
 
-# ---------------------------------------------------------------- .zip e .dmg (gerados no disco interno)
+# ---------------------------------------------------------------- Mac App Store: .pkg (e envio)
 OUT="$WORK/out"
 mkdir -p "$OUT"
+if [ "$APPSTORE" = "1" ]; then
+  codesign -d --entitlements - "$APP" 2>/dev/null | grep -q app-sandbox || { echo "Erro: app sem sandbox." >&2; exit 1; }
+  mkdir -p dist
+  if [ "$MAS_SUBMIT" = "1" ]; then
+    PKG="$OUT/$BASENAME.pkg"
+    productbuild --component "$APP" /Applications --sign "$MAS_INSTALLER_ID" "$PKG"
+    pkgutil --check-signature "$PKG"
+    if [ "${SECONDTAKE_MAS_UPLOAD:-0}" = "1" ]; then
+      : "${APPLE_API_KEY_ID:?falta APPLE_API_KEY_ID}" "${APPLE_API_ISSUER_ID:?falta APPLE_API_ISSUER_ID}"
+      AUTH=(--apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER_ID")
+      xcrun altool --validate-app -f "$PKG" -t macos "${AUTH[@]}"
+      xcrun altool --upload-app -f "$PKG" -t macos "${AUTH[@]}"
+      echo "Enviado ao App Store Connect (aparece no TestFlight em alguns minutos)."
+    fi
+    cp "$PKG" dist/
+    echo "    dist/$BASENAME.pkg"
+  else
+    echo "Teste local do sandbox (sem perfil): nada para enviar."
+  fi
+  if [ "$INSTALL" = "1" ]; then
+    rm -rf "/Applications/$APP_NAME.app"
+    ditto "$APP" "/Applications/$APP_NAME.app"
+    echo "Instalado em /Applications (versão da loja, sandbox)"
+  fi
+  exit 0
+fi
+
+# ---------------------------------------------------------------- .zip e .dmg (gerados no disco interno)
 (cd "$WORK/dist" && ditto -c -k --keepParent "$APP_NAME.app" "$OUT/$BASENAME.zip")
 
 DMG="$OUT/$BASENAME.dmg"
@@ -251,7 +394,7 @@ if [ "$NOTARIZE" = "1" ]; then
 fi
 
 # ---------------------------------------------------------------- instalar (a partir da cópia no disco interno)
-if [ "${1:-}" = "--install" ]; then
+if [ "$INSTALL" = "1" ]; then
   rm -rf "/Applications/$APP_NAME.app"
   ditto "$APP" "/Applications/$APP_NAME.app"
   echo "Instalado em /Applications"

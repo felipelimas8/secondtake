@@ -67,6 +67,10 @@ jobs:
             echo "APPLE_API_ISSUER_ID=$APPLE_API_ISSUER_ID"
             echo "SECONDTAKE_KEYCHAIN=$KC"
           } >> "$GITHUB_ENV"
+      - name: ffmpeg LGPL embutido
+        run: |
+          scripts/build_ffmpeg.sh "$RUNNER_TEMP/ffmpeg" macos
+          echo "SECONDTAKE_FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
       - name: Build, assinatura e notarização
         run: scripts/build_macos.sh
       - name: Teste de fumaça (app do .zip distribuído)
@@ -78,6 +82,9 @@ jobs:
           xcrun stapler validate "$SMOKE/Second Take.app"
           spctl --assess --type execute --verbose=2 "$SMOKE/Second Take.app"
           xcrun stapler validate dist/SecondTake-*-macOS-*.dmg
+          # ffmpeg embutido: presente, executável dentro do app e sem partes GPL
+          "$SMOKE/Second Take.app/Contents/MacOS/ffprobe" -hide_banner -version | head -1
+          "$SMOKE/Second Take.app/Contents/MacOS/ffmpeg" -hide_banner -L | grep -q "Lesser General Public"
           python scripts/smoke_test.py "$SMOKE/Second Take.app/Contents/MacOS/Second Take"
       - name: Apagar keychain e chave
         if: always()
@@ -91,7 +98,30 @@ jobs:
           path: dist/SecondTake-*
           retention-days: 30
 
+  ffmpeg-win64:
+    # ffmpeg/ffprobe LGPL mínimos para o Windows, compilados no Linux com mingw-w64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: sudo apt-get update -q && sudo apt-get install -y -q mingw-w64 nasm
+      - run: scripts/build_ffmpeg.sh ffmpeg-win win64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ffmpeg-win64-bin
+          path: |
+            ffmpeg-win/*.exe
+            ffmpeg-win/LICENSE.md
+            ffmpeg-win/COPYING.LGPLv2.1
+            ffmpeg-win/BUILD.txt
+          retention-days: 30
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ffmpeg-src
+          path: ffmpeg-win/ffmpeg-*-src.tar.gz
+          retention-days: 30
+
   windows:
+    needs: [ffmpeg-win64]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -104,9 +134,21 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ffmpeg-win64-bin
+          path: ffmpeg-win
+      - name: ffmpeg embutido
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "SECONDTAKE_FFMPEG_DIR=$((Resolve-Path ffmpeg-win).Path)"
       - name: Build
         shell: pwsh
         run: .\scripts\build_windows.ps1
+      - name: ffmpeg embutido (LGPL)
+        shell: pwsh
+        run: |
+          & "dist\Second Take\ffprobe.exe" -hide_banner -version | Select-Object -First 1
+          if (-not ((& "dist\Second Take\ffmpeg.exe" -hide_banner -L) -match 'Lesser General Public')) { throw 'ffmpeg sem licença LGPL' }
       - name: Teste de fumaça (app empacotado)
         run: python scripts/smoke_test.py "dist\Second Take\Second Take.exe"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -117,8 +159,88 @@ jobs:
             dist/SecondTake-*-Windows-x64-portatil.zip
           retention-days: 30
 
+  macos-appstore:
+    # Versão da Mac App Store: sandbox, sem updater, .pkg enviado ao App Store Connect (TestFlight).
+    # Não publica na loja: o envio para revisão é manual no App Store Connect. Independe da release do
+    # GitHub (fora do `needs` do publish). Sem os secrets MAS_*, o job avisa e termina sem erro.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Secrets da Mac App Store
+        id: mas
+        env:
+          MAS_APP_CERT_P12: ${{ secrets.MAS_APP_CERT_P12 }}
+          MAS_INSTALLER_CERT_P12: ${{ secrets.MAS_INSTALLER_CERT_P12 }}
+          MAS_CERT_PASSWORD: ${{ secrets.MAS_CERT_PASSWORD }}
+          MAS_PROVISION_PROFILE: ${{ secrets.MAS_PROVISION_PROFILE }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          for v in MAS_APP_CERT_P12 MAS_INSTALLER_CERT_P12 MAS_CERT_PASSWORD MAS_PROVISION_PROFILE APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
+            if [ -z "${!v}" ]; then
+              echo "::notice::Secret $v não cadastrado: versão da Mac App Store não gerada nesta tag."
+              echo "ok=0" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+          done
+          SECRETS="$RUNNER_TEMP/apple"
+          mkdir -m 700 -p "$SECRETS/private_keys"
+          KC="$SECRETS/mas.keychain-db"
+          KC_PASS=$(openssl rand -hex 24)
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          for c in MAS_APP_CERT_P12 MAS_INSTALLER_CERT_P12; do
+            printf '%s' "${!c}" | base64 --decode > "$SECRETS/c.p12"
+            security import "$SECRETS/c.p12" -k "$KC" -P "$MAS_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productbuild
+            rm -f "$SECRETS/c.p12"
+          done
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          printf '%s' "$MAS_PROVISION_PROFILE" | base64 --decode > "$SECRETS/mas.provisionprofile"
+          if printf '%s' "$APPLE_API_KEY_P8" | grep -q 'BEGIN PRIVATE KEY'; then
+            printf '%s\n' "$APPLE_API_KEY_P8" > "$SECRETS/private_keys/AuthKey_$APPLE_API_KEY_ID.p8"
+          else
+            printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$SECRETS/private_keys/AuthKey_$APPLE_API_KEY_ID.p8"
+          fi
+          chmod 600 "$SECRETS/private_keys/"*
+          {
+            echo "SECONDTAKE_MAS_PROFILE=$SECRETS/mas.provisionprofile"
+            echo "SECONDTAKE_MAS_UPLOAD=1"
+            echo "API_PRIVATE_KEYS_DIR=$SECRETS/private_keys"
+            echo "APPLE_API_KEY_ID=$APPLE_API_KEY_ID"
+            echo "APPLE_API_ISSUER_ID=$APPLE_API_ISSUER_ID"
+            echo "SECONDTAKE_KEYCHAIN=$KC"
+          } >> "$GITHUB_ENV"
+          echo "ok=1" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        if: steps.mas.outputs.ok == '1'
+        with:
+          python-version: "3.13"
+      - if: steps.mas.outputs.ok == '1'
+        run: python -m pip install --require-hashes -r requirements-build.txt && python -m pip install --no-deps -e .
+      - name: ffmpeg LGPL embutido
+        if: steps.mas.outputs.ok == '1'
+        run: |
+          scripts/build_ffmpeg.sh "$RUNNER_TEMP/ffmpeg" macos
+          echo "SECONDTAKE_FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
+      - name: Build da loja, .pkg e envio ao App Store Connect
+        if: steps.mas.outputs.ok == '1'
+        run: scripts/build_macos.sh --appstore
+      - name: Apagar keychain e chaves
+        if: always()
+        run: |
+          [ -n "${SECONDTAKE_KEYCHAIN:-}" ] && security delete-keychain "$SECONDTAKE_KEYCHAIN" || true
+          rm -rf "$RUNNER_TEMP/apple"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.mas.outputs.ok == '1'
+        with:
+          name: macos-appstore
+          path: dist/SecondTake-*-macOS-AppStore.pkg
+          retention-days: 30
+
   publish:
-    needs: [macos, windows]
+    needs: [macos, windows, ffmpeg-win64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -126,15 +248,17 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
+          pattern: "{macos,windows,ffmpeg-src}"
           merge-multiple: true
       - name: SHA256SUMS.txt
         working-directory: dist
         run: |
-          sha256sum SecondTake-* > SHA256SUMS.txt
+          sha256sum SecondTake-* ffmpeg-*-src.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: |
             dist/SecondTake-*
+            dist/ffmpeg-*-src.tar.gz
             dist/SHA256SUMS.txt
           generate_release_notes: true

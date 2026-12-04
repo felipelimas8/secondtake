@@ -32,11 +32,18 @@ jobs:
       - run: brew install ffmpeg create-dmg
       - run: python -m pip install --require-hashes -r requirements-build.txt && python -m pip install --no-deps -e .
       - run: python -m pytest -q
+      - name: ffmpeg LGPL embutido
+        run: |
+          scripts/build_ffmpeg.sh "$RUNNER_TEMP/ffmpeg" macos
+          echo "SECONDTAKE_FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
       - run: scripts/build_macos.sh
       - name: Teste de fumaça (app do .zip distribuído)
         run: |
           SMOKE=$(mktemp -d)
           ditto -x -k dist/SecondTake-*-macOS-*.zip "$SMOKE"
+          # ffmpeg embutido: presente, executável dentro do app e sem partes GPL
+          "$SMOKE/Second Take.app/Contents/MacOS/ffprobe" -hide_banner -version | head -1
+          "$SMOKE/Second Take.app/Contents/MacOS/ffmpeg" -hide_banner -L | grep -q "Lesser General Public"
           python scripts/smoke_test.py "$SMOKE/Second Take.app/Contents/MacOS/Second Take"
       - run: python scripts/make_samples.py dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -45,7 +52,30 @@ jobs:
           path: dist/SecondTake-*
           retention-days: 14
 
+  ffmpeg-win64:
+    # ffmpeg/ffprobe LGPL mínimos para o Windows, compilados no Linux com mingw-w64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: sudo apt-get update -q && sudo apt-get install -y -q mingw-w64 nasm
+      - run: scripts/build_ffmpeg.sh ffmpeg-win win64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ffmpeg-win64-bin
+          path: |
+            ffmpeg-win/*.exe
+            ffmpeg-win/LICENSE.md
+            ffmpeg-win/COPYING.LGPLv2.1
+            ffmpeg-win/BUILD.txt
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ffmpeg-src
+          path: ffmpeg-win/ffmpeg-*-src.tar.gz
+          retention-days: 14
+
   windows:
+    needs: [ffmpeg-win64]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -58,9 +88,21 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ffmpeg-win64-bin
+          path: ffmpeg-win
+      - name: ffmpeg embutido
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "SECONDTAKE_FFMPEG_DIR=$((Resolve-Path ffmpeg-win).Path)"
       - name: Build
         shell: pwsh
         run: .\scripts\build_windows.ps1
+      - name: ffmpeg embutido (LGPL)
+        shell: pwsh
+        run: |
+          & "dist\Second Take\ffprobe.exe" -hide_banner -version | Select-Object -First 1
+          if (-not ((& "dist\Second Take\ffmpeg.exe" -hide_banner -L) -match 'Lesser General Public')) { throw 'ffmpeg sem licença LGPL' }
       - name: Teste de fumaça (app empacotado)
         run: python scripts/smoke_test.py "dist\Second Take\Second Take.exe"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -72,7 +114,7 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: [macos, windows]
+    needs: [macos, windows, ffmpeg-win64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -81,11 +123,12 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
+          pattern: "{macos,windows,ffmpeg-src}"
           merge-multiple: true
       - name: SHA256SUMS.txt
         working-directory: dist
         run: |
-          sha256sum SecondTake-* > SHA256SUMS.txt
+          sha256sum SecondTake-* ffmpeg-*-src.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Recriar a pré-release "Última versão (main)"
         env:
@@ -94,7 +137,7 @@ jobs:
           VERSION=$(sed -n "s/^__version__ = '\(.*\)'/\1/p" src/secondtake/__init__.py)
           SHORT=${GITHUB_SHA::7}
           gh release delete main-build --yes --cleanup-tag 2>/dev/null || true
-          gh release create main-build dist/SecondTake-* dist/SHA256SUMS.txt \
+          gh release create main-build dist/SecondTake-* dist/ffmpeg-*-src.tar.gz dist/SHA256SUMS.txt \
             --prerelease --target "$GITHUB_SHA" \
             --title "Última versão (main) · $VERSION · $SHORT" \
             --notes "Gerada automaticamente a partir do commit $SHORT ($(date -u '+%Y-%m-%d %H:%M UTC')).

@@ -303,6 +303,10 @@ CATALOG: dict[str, tuple[str, str]] = {
     'about.originals_v': ('nunca são alterados — tudo sai como cópia', 'never modified — everything is a copy'),
     'about.ffprobe_missing': ('não encontrado — brew install ffmpeg', 'not found — brew install ffmpeg'),
     'about.system': ('Sistema', 'System'),
+    'about.source': ('Origem', 'Source'),
+    'about.support': ('Apoiar o projeto…', 'Support the project…'),
+    'about.source_mas': ('Mac App Store', 'Mac App Store'),
+    'about.source_github': ('GitHub', 'GitHub'),
     'about.by': ('Desenvolvido por Felipe Lima · Super8 Produtora', 'Made by Felipe Lima · Super8 Produtora'),
     'about.legal': ('Copyright © 2026 Super8 Produtora · GPL v3 ou posterior\n'
                     'Distribuído sem garantia — mantenha sempre os originais.',
@@ -316,6 +320,15 @@ CATALOG: dict[str, tuple[str, str]] = {
     'menu.file': ('Arquivo', 'File'),
     'menu.prefs': ('Ajustes…', 'Settings…'),
     'menu.quit': ('Sair', 'Exit'),
+    'app.access_title': ('Permitir acesso à pasta dos clipes', 'Allow access to the clips folder'),
+    'app.access_why': ('Para buscar um clipe de referência ao lado dos escolhidos e para salvar junto dos '
+                       'originais, o Second Take precisa de acesso à pasta:\n{path}\n\n'
+                       'Na próxima janela, clique em Abrir para liberar essa pasta. Se cancelar, a análise '
+                       'segue só com os arquivos escolhidos.',
+                       'To find a reference clip next to the ones you chose and to save beside the originals, '
+                       'Second Take needs access to the folder:\n{path}\n\n'
+                       'In the next window, click Open to allow that folder. If you cancel, only the chosen '
+                       'files are analyzed.'),
     'about.copy': ('Copiar informações', 'Copy info'),
     'about.close': ('Fechar', 'Close'),
     'about.copied': ('Instruções copiadas. Cole na mensagem para o colega junto com o link do instalador.',
@@ -333,6 +346,14 @@ CATALOG: dict[str, tuple[str, str]] = {
         '1. Open the .dmg and drag Second Take to Applications.\n'
         '2. Open the app from the Applications folder or from Launchpad.\n'
         'The app is signed and notarized by Apple: it opens right away, no trip to Privacy & Security needed.'),
+
+    'install.help_mas': (
+        'Second Take — recuperação de clipes de câmera corrompidos\n'
+        'Mac: procure "Second Take" na Mac App Store.\n'
+        'Windows: baixe o instalador (SecondTake-…-Windows-x64-Setup.exe) em {url}',
+        'Second Take — recovery for corrupted camera clips\n'
+        'Mac: search for "Second Take" on the Mac App Store.\n'
+        'Windows: download the installer (SecondTake-…-Windows-x64-Setup.exe) from {url}'),
 
     'install.help_win': (
         'Second Take — recuperação de clipes de câmera corrompidos\n'

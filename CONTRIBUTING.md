@@ -20,4 +20,4 @@ Obrigado por ajudar! Algumas regras para manter o projeto útil e seguro.
 
 ## Licença
 
-Ao contribuir, você concorda em licenciar sua contribuição sob a GPL v3 ou posterior.
+Ao contribuir, você concorda em licenciar sua contribuição sob a GPL v3 ou posterior, com a [permissão adicional para a App Store](LICENSE-APPSTORE.md). Sem isso, a contribuição não pode entrar na versão da Mac App Store.

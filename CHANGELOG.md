@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.14 — 2026-12-04
+- **ffmpeg embutido**: o app do Mac e o do Windows já trazem `ffmpeg` e `ffprobe`, então a prévia de 3 quadros, a verificação dos reparos e o MP4 limpo da extração funcionam sem instalar nada (antes era preciso `brew install ffmpeg` ou `winget install Gyan.FFmpeg`). É um build mínimo do FFmpeg 9.0.3, LGPL, sem partes GPL e sem bibliotecas externas, só com o que o Second Take usa (`scripts/build_ffmpeg.sh`). O app usa o embutido primeiro e, rodando pelo código-fonte, continua procurando um ffmpeg instalado. O código-fonte exato do FFmpeg vai em cada release (`ffmpeg-n9.0.3-src.tar.gz`), e a licença fica dentro do app.
+- **Preparação para a Mac App Store**: `scripts/build_macos.sh --appstore` gera a versão da loja: app no App Sandbox, sem verificação de atualizações (quem atualiza é a loja), assinada com Apple Distribution e empacotada num `.pkg` para o App Store Connect. Sem o perfil de provisionamento, o mesmo comando gera uma versão sandbox para teste local. O `release.yml` ganhou o job `macos-appstore`, que envia o `.pkg` ao TestFlight quando os secrets `MAS_*` estão cadastrados, sem afetar a release do GitHub.
+- **Arquivos escolhidos um a um no sandbox**: quando o app não tem acesso à pasta dos arquivos escolhidos, ele explica o motivo e abre o painel para liberar a pasta. Com a pasta liberada, a busca da referência ao lado e o "Salvar junto dos originais" funcionam. Se o painel for cancelado, a análise segue só com os arquivos escolhidos, sem erro. Fora da loja nada muda.
+- Pasta de saída padrão resolvida pela pasta pessoal real (no sandbox, o `~` do Python aponta para o container do app).
+- Sobre mostra a origem da cópia (GitHub ou Mac App Store). O teste de fumaça registra a origem e o ffprobe encontrado.
+- **Licença**: a Super8 acrescentou uma permissão adicional à GPL v3, prevista na seção 7, para distribuir o app pela App Store (`LICENSE-APPSTORE.md`). O README lista as licenças dos componentes de terceiros.
+
 ## 0.9.13 — 2026-12-04
 - **App do Mac assinado e notarizado pela Apple**: o `.app` sai assinado com Developer ID, hardened runtime e carimbo de tempo, é notarizado e leva o ticket grampeado (`stapler`), assim como o `.dmg`. O Mac abre o Second Take direto, sem o aviso "não foi possível verificar" e sem passar por Privacidade e Segurança, inclusive sem internet. O `.zip` também traz o app grampeado.
 - O DMG da release perde o atalho "Abrir Ajustes de Segurança", e o fundo da janela e o `Leia-me · Read me.txt` ficaram só com os dois passos de instalação. O texto de **Ajuda > Como instalar em outro Mac** foi simplificado do mesmo jeito.

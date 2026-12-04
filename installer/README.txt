@@ -13,10 +13,9 @@ WINDOWS WARNING
   because the app doesn't have a code-signing certificate yet.
   Click "More info" and then "Run anyway".
 
-REPAIR VERIFICATION (optional)
-  To have the app check repaired files frame by frame, install ffmpeg:
-      winget install Gyan.FFmpeg
-  Without it, repairs work normally, just without that check.
+PREVIEW AND REPAIR VERIFICATION
+  The app ships with ffmpeg/ffprobe (LGPL build, license in the "ffmpeg" folder).
+  Nothing else to install.
 
 Open source (GPL v3): https://github.com/felipelimas8/secondtake
 Copyright (C) 2026 Super8 Produtora

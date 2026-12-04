@@ -26,6 +26,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 
+from . import distribution
 from .i18n import L, Join, msg, t as tr
 from .safeio import atomic_write, copy_times, unique_stem
 
@@ -835,6 +836,15 @@ def _quick_ref(path: str) -> Clip | None:
         return None
 
 
+def folder_readable(path: str) -> bool:
+    """A pasta pode ser listada? No App Sandbox, arquivos escolhidos um a um não liberam a pasta."""
+    try:
+        os.listdir(path)
+        return True
+    except OSError:
+        return False
+
+
 def scan_files(paths: list[str], progress=None, max_refs: int = 30) -> list[Clip]:
     """Analisa só os arquivos escolhidos. Referências são buscadas nas mesmas
     pastas (clipes vizinhos pelo nome, até max_refs por pasta), sem listá-las."""
@@ -850,7 +860,11 @@ def scan_files(paths: list[str], progress=None, max_refs: int = 30) -> list[Clip
     chosen = set(paths)
     refs = []
     for d in sorted({os.path.dirname(p) for p in paths}):
-        sibs = sorted(os.path.join(d, f) for f in os.listdir(d)
+        try:
+            names = os.listdir(d)
+        except OSError:          # sem permissão para listar (App Sandbox): só os escolhidos
+            names = []
+        sibs = sorted(os.path.join(d, f) for f in names
                       if f.lower().endswith(VIDEO_EXT) and not f.startswith('._'))
         sibs = [s for s in sibs if s not in chosen]
         targets = [p for p in paths if os.path.dirname(p) == d]
@@ -1021,8 +1035,22 @@ def run_quiet(cmd: list[str], timeout: float | None = None, cancel=None, **kw):
                     raise subprocess.TimeoutExpired(cmd, timeout)
 
 
+def bundled_bin(name='ffmpeg'):
+    """ffmpeg/ffprobe que vem dentro do app empacotado: ao lado do executável
+    (Second Take.app/Contents/MacOS no Mac, pasta do Second Take.exe no Windows)."""
+    if not getattr(sys, 'frozen', False):
+        return None
+    exe = name + ('.exe' if sys.platform == 'win32' else '')
+    p = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), exe)
+    return p if os.path.isfile(p) else None
+
+
 def ffmpeg_bin(name='ffmpeg'):
-    """Caminho do ffmpeg/ffprobe: PATH e os locais de instalação mais comuns (macOS e Windows)."""
+    """Caminho do ffmpeg/ffprobe: o embutido no app primeiro; depois PATH e os locais de
+    instalação mais comuns (macOS e Windows). Na Mac App Store, só o embutido (sandbox)."""
+    own = bundled_bin(name)
+    if own or distribution.APPSTORE:
+        return own
     cands = [shutil.which(name)]
     if sys.platform == 'win32':
         exe = name + '.exe'

@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import __version__, i18n
+from . import __version__, distribution, i18n
 
 REPO = 'felipelimas8/secondtake'
 API_LATEST = f'https://api.github.com/repos/{REPO}/releases/latest'
@@ -91,6 +91,8 @@ def check(force: bool = False, fetch=fetch_latest) -> dict | None:
     Sem `force`, respeita a preferência de verificação automática, o intervalo
     de 24 h e a versão que o usuário pediu para pular.
     """
+    if not distribution.UPDATES:        # Mac App Store: atualização só pela loja (diretriz 2.4.5(vii))
+        return None
     cfg = i18n.load_config()
     if not force:
         if not cfg.get('auto_update', True):

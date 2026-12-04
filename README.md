@@ -29,7 +29,7 @@ O app escolhe o nível automaticamente para cada arquivo e gera um `relatorio_re
 - **Escolha da referência pela assinatura técnica**: câmera, codec (H.264 × H.265), codec XAVC, fps, resolução e áudio, do XML e do índice. A referência idêntica é testada primeiro.
 - **Timecode**: o MP4 limpo da extração bruta ganha uma trilha `tmcd` com o LTC do XML (drop-frame em 29,97/59,94). Nos níveis 1 e 2 o timecode original é mantido.
 - **Datas do arquivo**: o recuperado fica com a data de modificação do original, então a ilha ordena pela hora da filmagem.
-- **Prévia de 3 quadros** no painel Detalhes (10 %, 50 % e 90 %), lida direto pelo índice: funciona também com o cabeçalho danificado e com o arquivo recém-recuperado. Precisa do ffmpeg. Em S-Log3 a imagem vem sem LUT.
+- **Prévia de 3 quadros** no painel Detalhes (10 %, 50 % e 90 %), lida direto pelo índice: funciona também com o cabeçalho danificado e com o arquivo recém-recuperado. Usa o ffmpeg que vem junto com o app. Em S-Log3 a imagem vem sem LUT.
 
 ### Como funciona
 
@@ -60,7 +60,7 @@ Desde a 0.9.13 o app é assinado com Developer ID e notarizado pela Apple: abre 
 
 Quando sair uma versão nova, o próprio app avisa (no máximo uma vez por dia, desligável em Ajustes) e o botão **Baixar** abre o instalador novo. Para mandar a um colega, use **Ajuda > Como instalar em outro Mac/PC**: o app copia o link e as instruções prontos para colar.
 
-**Windows 10/11 (64 bits):** baixe o `SecondTake-…-Windows-x64-Setup.exe` em [Releases](../../releases/latest) e siga o instalador (não precisa de senha de administrador). Se preferir não instalar, use o `.zip` portátil: descompacte e abra `Second Take.exe`. Como o app ainda não tem certificado de assinatura, o Windows pode mostrar *"O Windows protegeu o computador"*: clique em **Mais informações > Executar assim mesmo**. Para a verificação dos reparos, instale o ffmpeg com `winget install Gyan.FFmpeg` (opcional).
+**Windows 10/11 (64 bits):** baixe o `SecondTake-…-Windows-x64-Setup.exe` em [Releases](../../releases/latest) e siga o instalador (não precisa de senha de administrador). Se preferir não instalar, use o `.zip` portátil: descompacte e abra `Second Take.exe`. Como o app ainda não tem certificado de assinatura, o Windows pode mostrar *"O Windows protegeu o computador"*: clique em **Mais informações > Executar assim mesmo**. O ffmpeg da prévia e da verificação já vem junto com o app.
 
 **Conferir o download (opcional):** cada release traz um `SHA256SUMS.txt`. Na pasta do download:
 ```bash
@@ -79,7 +79,7 @@ secondtake-gui            # interface
 secondtake --help         # linha de comando
 ```
 
-Requisitos: Python 3.10+ com Tkinter (o instalador do python.org já inclui). O **ffmpeg** é opcional (`brew install ffmpeg`). Ele é usado para conferir os quadros reparados e montar o MP4 limpo da extração bruta.
+Requisitos: Python 3.10+ com Tkinter (o instalador do python.org já inclui). Rodando pelo código-fonte, o **ffmpeg** é opcional (`brew install ffmpeg`); os apps empacotados já trazem um. Ele é usado para conferir os quadros reparados e montar o MP4 limpo da extração bruta.
 
 ## Uso
 
@@ -160,6 +160,20 @@ As actions estão fixadas por SHA de commit (a versão fica no comentário) e s�
 
 Copyright © 2026 Super8 Produtora. Distribuído sob a **GNU General Public License v3.0 ou posterior**: veja [LICENSE](LICENSE). Você pode usar, estudar, modificar e redistribuir. Versões modificadas que forem distribuídas também precisam ter o código aberto sob a GPL.
 
+A Super8 também concede uma [permissão adicional](LICENSE-APPSTORE.md) (seção 7 da GPL v3) para distribuir o app pela Mac App Store. Ela não tira nenhum direito de quem usa o código: o código continua aberto, sob a GPL.
+
+### Componentes de terceiros
+
+| Componente | Licença |
+|---|---|
+| Python, defusedxml | PSF |
+| Tcl/Tk | BSD |
+| CustomTkinter, tkinterdnd2 | MIT |
+| Pillow | MIT-CMU (HPND) |
+| certifi | MPL 2.0 |
+| PyInstaller (bootloader) | GPL v2 com exceção para apps empacotados |
+| FFmpeg (`ffmpeg`/`ffprobe` embutidos desde a 0.9.14) | LGPL v2.1 ou posterior; build mínimo sem partes GPL (`scripts/build_ffmpeg.sh`); o código-fonte exato vai em cada release como `ffmpeg-<versão>-src.tar.gz` |
+
 ---
 
 ## English
@@ -190,4 +204,4 @@ secondtake-gui
 
 Since 0.9.13 the macOS app is signed with a Developer ID and notarized by Apple, so it opens without the Gatekeeper warning.
 
-Licensed under GPL-3.0-or-later. The app, the diagnoses, the CSV report and the CLI are available in **English and Portuguese**: it follows the macOS language, and you can switch it from the **Language** menu or **Settings…** (⌘,) (`--lang en` on the command line).
+Licensed under GPL-3.0-or-later, with an [additional permission](LICENSE-APPSTORE.md) for the Mac App Store. The bundled `ffmpeg`/`ffprobe` (since 0.9.14) are a minimal LGPL build; their exact source ships with each release. The app, the diagnoses, the CSV report and the CLI are available in **English and Portuguese**: it follows the macOS language, and you can switch it from the **Language** menu or **Settings…** (⌘,) (`--lang en` on the command line).

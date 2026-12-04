@@ -26,13 +26,16 @@ try:  # arrastar e soltar (opcional: sem a biblioteca, o app segue só com os bo
 except Exception:  # pragma: no cover
     DND_FILES = TkinterDnD = None
 
-from . import __version__, core, i18n, updater
+from . import __version__, core, distribution, i18n, updater
 from .i18n import L, msg, t
 
 REPO_URL = 'https://github.com/felipelimas8/secondtake'
 ISSUES_URL = REPO_URL + '/issues'
 LICENSE_URL = 'https://www.gnu.org/licenses/gpl-3.0.html'
 RELEASES_URL = REPO_URL + '/releases/latest'
+# página de apoio ao projeto (GitHub Sponsors/PIX). Só aparece no build do GitHub: a Mac App Store
+# não aceita link de doação fora da compra interna (diretriz 3.1.1). Vazio = item escondido.
+SUPPORT_URL = ''
 
 FONT = 'SF Pro Text' if sys.platform == 'darwin' else 'Segoe UI' if sys.platform == 'win32' else 'Helvetica'
 MONO = 'SF Mono' if sys.platform == 'darwin' else 'Consolas' if sys.platform == 'win32' else 'Courier'
@@ -74,7 +77,10 @@ def app_icon(size: int):
 
 
 def install_help() -> str:
-    key = 'install.help_win' if sys.platform == 'win32' else 'install.help'
+    if distribution.APPSTORE:
+        key = 'install.help_mas'
+    else:
+        key = 'install.help_win' if sys.platform == 'win32' else 'install.help'
     return t(key, url=RELEASES_URL)
 
 
@@ -233,7 +239,7 @@ class App(ctk.CTk, _DnDBase):
         self._thumb_imgs: list = []        # referências às CTkImage (senão o Tk as descarta)
         self.cancel_evt = threading.Event()
         self.src = tk.StringVar()
-        self.dst = tk.StringVar(value=os.path.expanduser('~/Movies/SecondTake'))
+        self.dst = tk.StringVar(value=distribution.default_output())
         self.dst_view = tk.StringVar()             # o que o rodapé mostra (pasta ou "pasta de cada clipe")
         self.beside = tk.BooleanVar(value=bool(i18n.load_config().get('save_beside', False)))
         self.dst.trace_add('write', lambda *_: self._sync_dst())
@@ -249,7 +255,8 @@ class App(ctk.CTk, _DnDBase):
         for ev in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
             self.bind_all(ev, self._on_wheel, add='+')
         self.after(100, self._poll)
-        self.after(2500, lambda: self.check_updates(manual=False))
+        if distribution.UPDATES:
+            self.after(2500, lambda: self.check_updates(manual=False))
         if sys.platform == 'win32':
             self.after(300, self._win_icon)
 
@@ -498,6 +505,7 @@ class App(ctk.CTk, _DnDBase):
             self._start_scan(L('app.scanning_folder'), lambda prog: core.scan(d, prog))
         elif files:
             base = os.path.commonpath([os.path.dirname(p) for p in files])
+            self._ask_folder_access(base)
             self.src.set(base)
             self._set_subtitle(L('app.files_in', n=len(files), path=base))
             self._start_scan(L('app.scanning_files'), lambda prog: core.scan_files(files, prog))
@@ -666,8 +674,9 @@ class App(ctk.CTk, _DnDBase):
             # o Tk não cria o "Sobre…" quando o app define o próprio menu do app: entra aqui sempre
             app_menu.add_command(label=t('about.title'), command=self.about)
             app_menu.add_separator()
-            app_menu.add_command(label=t('upd.menu'), command=lambda: self.check_updates(manual=True))
-            app_menu.add_separator()
+            if distribution.UPDATES:
+                app_menu.add_command(label=t('upd.menu'), command=lambda: self.check_updates(manual=True))
+                app_menu.add_separator()
             bar.add_cascade(menu=app_menu)
         if sys.platform == 'darwin':
             self.createcommand('tkAboutDialog', self.about)
@@ -694,7 +703,9 @@ class App(ctk.CTk, _DnDBase):
         help_menu.add_command(label=t('about.help_page'), command=lambda: webbrowser.open(REPO_URL))
         help_menu.add_command(label=t('about.issue'), command=lambda: webbrowser.open(ISSUES_URL))
         help_menu.add_command(label=install_label(), command=self._copy_install_help)
-        if sys.platform != 'darwin':
+        if SUPPORT_URL and not distribution.APPSTORE:
+            help_menu.add_command(label=t('about.support'), command=lambda: webbrowser.open(SUPPORT_URL))
+        if sys.platform != 'darwin' and distribution.UPDATES:
             help_menu.add_separator()
             help_menu.add_command(label=t('upd.menu'), command=lambda: self.check_updates(manual=True))
         bar.add_cascade(label=t('about.menu_help'), menu=help_menu)
@@ -710,6 +721,8 @@ class App(ctk.CTk, _DnDBase):
 
     # ------------------------------------------------------------ atualizações
     def check_updates(self, manual: bool):
+        if not distribution.UPDATES:
+            return
         if manual:
             self._set_status(L('upd.checking'))
 
@@ -895,12 +908,23 @@ class App(ctk.CTk, _DnDBase):
         self._set_subtitle(d)
         self._start_scan(L('app.scanning_folder'), lambda prog: core.scan(d, prog))
 
+    def _ask_folder_access(self, base: str) -> bool:
+        """App Sandbox (Mac App Store): arquivos escolhidos um a um não liberam a pasta deles, e sem ela
+        não dá para buscar a referência ao lado nem salvar junto dos originais. Pede a pasta uma vez;
+        o painel do sistema é o que libera o acesso. Fora do sandbox a pasta já é legível e nada aparece."""
+        if core.folder_readable(base):
+            return True
+        messagebox.showinfo('Second Take', t('app.access_why', path=base))
+        d = filedialog.askdirectory(title=t('app.access_title'), initialdir=base)
+        return bool(d) and core.folder_readable(base)
+
     def scan_selected(self):
         paths = filedialog.askopenfilenames(title=t('app.pick_files'),
                                             filetypes=[(t('app.video'), '*.MP4 *.mp4 *.MOV *.mov *.RSV *.rsv')])
         if not paths:
             return
         base = os.path.commonpath([os.path.dirname(p) for p in paths])
+        self._ask_folder_access(base)
         self.src.set(base)
         self._set_subtitle(L('app.files_in', n=len(paths), path=base))
         self._start_scan(L('app.scanning_files'), lambda prog: core.scan_files(list(paths), prog))
@@ -1224,12 +1248,13 @@ class PrefsDialog(_Dialog):
         self.choice.grid(row=0, column=1, sticky='w')
         ctk.CTkLabel(f, text=t('prefs.lang_hint'), font=(FONT, 11), text_color=PAL['muted'], anchor='w',
                      justify='left', wraplength=360).grid(row=1, column=0, columnspan=2, sticky='w', pady=(10, 0))
-        ctk.CTkLabel(f, text=t('prefs.updates'), font=(FONT, 13), text_color=PAL['text'], anchor='w').grid(
-            row=2, column=0, sticky='w', padx=(0, 16), pady=(18, 0))
-        self.auto_upd = tk.BooleanVar(value=updater.auto_enabled())
-        ctk.CTkCheckBox(f, text=t('prefs.auto_update'), variable=self.auto_upd, font=(FONT, 12),
-                        text_color=PAL['text'], command=lambda: updater.set_auto(self.auto_upd.get())).grid(
-            row=2, column=1, sticky='w', pady=(18, 0))
+        if distribution.UPDATES:        # na Mac App Store quem atualiza é a loja
+            ctk.CTkLabel(f, text=t('prefs.updates'), font=(FONT, 13), text_color=PAL['text'], anchor='w').grid(
+                row=2, column=0, sticky='w', padx=(0, 16), pady=(18, 0))
+            self.auto_upd = tk.BooleanVar(value=updater.auto_enabled())
+            ctk.CTkCheckBox(f, text=t('prefs.auto_update'), variable=self.auto_upd, font=(FONT, 12),
+                            text_color=PAL['text'], command=lambda: updater.set_auto(self.auto_upd.get())).grid(
+                row=2, column=1, sticky='w', pady=(18, 0))
         ctk.CTkButton(f, text=t('about.close'), width=90, height=32, font=(FONT, 12), command=self.destroy,
                       fg_color=PAL['accent'], hover_color=PAL['accent_h']).grid(row=3, column=1, sticky='e',
                                                                                  pady=(18, 0))
@@ -1262,6 +1287,7 @@ class AboutDialog(_Dialog):
             (t('about.recovers'), t('about.recovers_v')),
             (t('about.originals'), t('about.originals_v')),
             ('ffprobe', ff if ff else t('about.ffprobe_missing')),
+            (t('about.source'), t('about.source_mas') if distribution.APPSTORE else t('about.source_github')),
             (t('about.system'), f'macOS {platform.mac_ver()[0]} · {platform.machine()}' if sys.platform == 'darwin'
              else f'Windows {platform.release()} ({platform.version()}) · {platform.machine()}'
              if sys.platform == 'win32' else f'{platform.system()} {platform.release()}'),
@@ -1471,7 +1497,8 @@ def _smoke() -> int:
     os.environ['SECONDTAKE_NO_SPLASH'] = '1'
     errors: list[str] = []
     info = {'version': __version__, 'frozen': bool(getattr(sys, 'frozen', False)),
-            'platform': platform.platform(), 'python': platform.python_version()}
+            'platform': platform.platform(), 'python': platform.python_version(),
+            'distribution': distribution.FLAVOR, 'ffprobe': core.ffmpeg_bin('ffprobe')}
     try:
         App.check_updates = lambda self, manual: None                    # sem rede no CI
         App.report_callback_exception = lambda self, *exc: errors.append(

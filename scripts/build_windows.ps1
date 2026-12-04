@@ -43,6 +43,22 @@ python -m PyInstaller --windowed --noconfirm --clean `
 $App = "dist\Second Take"
 Copy-Item "installer\LEIA-ME.txt", "installer\README.txt" $App
 
+# ffmpeg embutido (opcional): pasta com ffmpeg.exe e ffprobe.exe do build LGPL (scripts/build_ffmpeg.sh win64).
+# Ficam ao lado do Second Take.exe; o app usa esses antes de procurar um ffmpeg instalado.
+if ($env:SECONDTAKE_FFMPEG_DIR) {
+  foreach ($b in 'ffmpeg.exe', 'ffprobe.exe') {
+    $src = Join-Path $env:SECONDTAKE_FFMPEG_DIR $b
+    if (-not (Test-Path $src)) { throw "falta $src" }
+    Copy-Item $src $App
+  }
+  $lic = New-Item -ItemType Directory -Force (Join-Path $App 'ffmpeg')
+  foreach ($f in 'LICENSE.md', 'COPYING.LGPLv2.1', 'BUILD.txt') {
+    $src = Join-Path $env:SECONDTAKE_FFMPEG_DIR $f
+    if (Test-Path $src) { Copy-Item $src $lic }
+  }
+  Write-Host "ffmpeg embutido: $((& (Join-Path $App 'ffmpeg.exe') -hide_banner -version | Select-Object -First 1))"
+}
+
 # portátil
 $Zip = "dist\SecondTake-$Version-Windows-x64-portatil.zip"
 if (Test-Path $Zip) { Remove-Item $Zip }
