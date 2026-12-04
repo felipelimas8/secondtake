@@ -1,5 +1,6 @@
 """Canal de distribuição (GitHub × Mac App Store), ffmpeg embutido e acesso a pastas no sandbox."""
 import os
+import shutil
 import sys
 
 import pytest
@@ -58,6 +59,7 @@ def test_folder_readable(tmp_path):
     assert not core.folder_readable(str(tmp_path / 'nao-existe'))
 
 
+@pytest.mark.skipif(shutil.which('ffmpeg') is None, reason='ffmpeg não encontrado (clipe sintético)')
 def test_scan_files_without_folder_access(monkeypatch, tmp_path):
     """Sandbox: arquivo escolhido sozinho, pasta sem permissão de listagem. Analisa sem quebrar."""
     clip = tmp_path / 'C0001.MP4'
