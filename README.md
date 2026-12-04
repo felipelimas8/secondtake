@@ -56,11 +56,9 @@ A interface não tem lógica de recuperação: tudo passa por `core`/`rebuild`, 
 
 **App para macOS (Apple Silicon):** baixe o instalador `.dmg` mais recente em [Releases](../../releases/latest), abra e arraste o **Second Take** para Aplicativos. A janela do instalador mostra os passos abaixo, junto com o `Leia-me · Read me.txt`.
 
-O app ainda não é notarizado pela Apple, então na primeira abertura o macOS avisa que não conseguiu verificá-lo. Feche o aviso (não mova para o Lixo) e libere o app de uma destas formas:
-- **Ajustes do Sistema > Privacidade e Segurança:** no DMG, dê dois cliques em **Abrir Ajustes de Segurança**, role até o fim, clique em **Abrir Mesmo Assim** e confirme.
-- **Terminal:** `xattr -cr "/Applications/Second Take.app"`
+Desde a 0.9.13 o app é assinado com Developer ID e notarizado pela Apple: abre direto, sem o aviso do Gatekeeper. Versões anteriores (e builds locais ad-hoc) pedem a liberação em **Ajustes do Sistema > Privacidade e Segurança > Abrir Mesmo Assim**, ou `xattr -cr "/Applications/Second Take.app"` no Terminal.
 
-Isso só é necessário uma vez. Quando sair uma versão nova, o próprio app avisa (no máximo uma vez por dia, desligável em Ajustes) e o botão **Baixar** abre o instalador novo. Para mandar a um colega, use **Ajuda > Como instalar em outro Mac/PC**: o app copia o link e as instruções prontos para colar.
+Quando sair uma versão nova, o próprio app avisa (no máximo uma vez por dia, desligável em Ajustes) e o botão **Baixar** abre o instalador novo. Para mandar a um colega, use **Ajuda > Como instalar em outro Mac/PC**: o app copia o link e as instruções prontos para colar.
 
 **Windows 10/11 (64 bits):** baixe o `SecondTake-…-Windows-x64-Setup.exe` em [Releases](../../releases/latest) e siga o instalador (não precisa de senha de administrador). Se preferir não instalar, use o `.zip` portátil: descompacte e abra `Second Take.exe`. Como o app ainda não tem certificado de assinatura, o Windows pode mostrar *"O Windows protegeu o computador"*: clique em **Mais informações > Executar assim mesmo**. Para a verificação dos reparos, instale o ffmpeg com `winget install Gyan.FFmpeg` (opcional).
 
@@ -190,6 +188,6 @@ secondtake repair /path/to/CLIP -o ~/Movies/SecondTake --verify
 secondtake-gui
 ```
 
-The app is not notarized yet: on first launch click **Done**, then go to *System Settings > Privacy & Security > Open Anyway* (or run `xattr -cr "/Applications/Second Take.app"`).
+Since 0.9.13 the macOS app is signed with a Developer ID and notarized by Apple, so it opens without the Gatekeeper warning.
 
 Licensed under GPL-3.0-or-later. The app, the diagnoses, the CSV report and the CLI are available in **English and Portuguese**: it follows the macOS language, and you can switch it from the **Language** menu or **Settings…** (⌘,) (`--lang en` on the command line).

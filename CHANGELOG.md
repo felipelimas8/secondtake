@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.13 — 2026-12-04
+- **App do Mac assinado e notarizado pela Apple**: o `.app` sai assinado com Developer ID, hardened runtime e carimbo de tempo, é notarizado e leva o ticket grampeado (`stapler`), assim como o `.dmg`. O Mac abre o Second Take direto, sem o aviso "não foi possível verificar" e sem passar por Privacidade e Segurança, inclusive sem internet. O `.zip` também traz o app grampeado.
+- O DMG da release perde o atalho "Abrir Ajustes de Segurança", e o fundo da janela e o `Leia-me · Read me.txt` ficaram só com os dois passos de instalação. O texto de **Ajuda > Como instalar em outro Mac** foi simplificado do mesmo jeito.
+- Build: `scripts/build_macos.sh` assina com Developer ID quando recebe `SECONDTAKE_SIGN_ID` e notariza quando também recebe a API key do App Store Connect (ou um perfil do `notarytool`). Sem isso, o build local continua ad-hoc, com o atalho e o passo a passo antigos. Entitlements em `scripts/entitlements.plist` (só `allow-unsigned-executable-memory`, para o ctypes do Python).
+- Release: o `release.yml` importa o certificado num keychain temporário, exige a notarização (a release não sai sem ela) e confere no app distribuído a assinatura, o ticket e a avaliação do Gatekeeper (`spctl`) antes do teste de fumaça. A pré-release `main-build` continua ad-hoc.
+- Windows sem mudança (o aviso do SmartScreen continua até haver um certificado de assinatura de código).
+
 ## 0.9.12 — 2026-11-17
 - **`.RSV` de verdade**: o arquivo que a Sony deixa quando a gravação é interrompida (bateria, cartão retirado) não tem cabeçalho nenhum. Ele começa direto nos dados, com os metadados `rtmd` no byte 0 (medido num `.RSV` real de uma FX2). O app procurava os dados na posição de um clipe com cabeçalho e, sem achar, caía na extração bruta. Agora o início é detectado no próprio arquivo, e a reconstrução põe o cabeçalho de um clipe sadio na frente e desloca o índice. O resultado é idêntico ao da reconstrução do mesmo trecho gravado com cabeçalho.
 - Para recuperar um `.RSV`, deixe na mesma pasta um `.MP4` sadio **da mesma câmera, com as mesmas configurações**: sem cabeçalho, nada no `.RSV` diz de que câmera ele veio, e o cabeçalho da saída vem desse clipe.

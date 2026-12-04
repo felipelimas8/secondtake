@@ -2,6 +2,16 @@
 # Gera "Second Take.app", o instalador .dmg e um .zip em dist/.
 # Uso: scripts/build_macos.sh [--install]   (--install copia o app para /Applications)
 #
+# Assinatura e notarização (opcionais; sem elas o build é ad-hoc, como antes):
+#   SECONDTAKE_SIGN_ID="Developer ID Application: Nome (TEAMID)"   (ou o hash SHA-1 da identidade)
+#     assina com Developer ID, hardened runtime e carimbo de tempo (scripts/entitlements.plist).
+#   Notarização, uma das duas formas:
+#     APPLE_API_KEY_PATH=chave.p8 APPLE_API_KEY_ID=… APPLE_API_ISSUER_ID=…   (API key do App Store Connect)
+#     SECONDTAKE_NOTARY_PROFILE=perfil   (criado com: xcrun notarytool store-credentials perfil)
+#   Com Developer ID + credenciais: notariza o .app (stapler), monta .zip e .dmg com o app grampeado,
+#   assina, notariza e grampeia o .dmg. SECONDTAKE_REQUIRE_NOTARIZATION=1 faz o build falhar
+#   se faltar algo (usado no release.yml).
+#
 # Todo o trabalho (PyInstaller, Info.plist, assinatura, .zip e .dmg) acontece numa pasta
 # temporária no disco interno (APFS). Assim o build funciona com o projeto num SSD exFAT,
 # numa pasta do iCloud ou em qualquer volume que acrescente atributos/arquivos "._*" e
@@ -12,7 +22,25 @@ ROOT="$PWD"
 
 APP_NAME="Second Take"
 BUNDLE_ID="br.com.super8.secondtake"
-SIGN_ID="-"   # assinatura ad-hoc
+SIGN_ID="${SECONDTAKE_SIGN_ID:--}"   # "-" = assinatura ad-hoc
+ENTITLEMENTS="$ROOT/scripts/entitlements.plist"
+
+NOTARY=()
+HAVE_NOTARY=0
+if [ -n "${APPLE_API_KEY_PATH:-}" ] && [ -n "${APPLE_API_KEY_ID:-}" ] && [ -n "${APPLE_API_ISSUER_ID:-}" ]; then
+  NOTARY=(--key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID"); HAVE_NOTARY=1
+elif [ -n "${SECONDTAKE_NOTARY_PROFILE:-}" ]; then
+  NOTARY=(--keychain-profile "$SECONDTAKE_NOTARY_PROFILE"); HAVE_NOTARY=1
+fi
+NOTARIZE=0
+if [ "$SIGN_ID" != "-" ] && [ "$HAVE_NOTARY" = "1" ]; then
+  NOTARIZE=1
+elif [ "${SECONDTAKE_REQUIRE_NOTARIZATION:-0}" = "1" ]; then
+  echo "Erro: SECONDTAKE_REQUIRE_NOTARIZATION=1, mas falta a identidade Developer ID ou a credencial do notarytool." >&2
+  exit 1
+elif [ "$SIGN_ID" != "-" ]; then
+  echo "Aviso: assinando com Developer ID sem notarizar (sem credencial do notarytool)." >&2
+fi
 
 # dependências travadas (versões + hashes): o CustomTkinter/PyInstaller não mudam sozinhos
 python3 -m pip install -q --require-hashes -r requirements-build.txt
@@ -90,7 +118,17 @@ find "$APP" -name '.DS_Store' -type f -delete
 xattr -cr "$APP"
 
 # ---------------------------------------------------------------- assinatura de dentro para fora (sem --deep)
-sign() { codesign --force --sign "$SIGN_ID" --timestamp=none "$@"; }
+if [ "$SIGN_ID" = "-" ]; then
+  echo "Assinatura: ad-hoc"
+  sign() { codesign --force --sign - --timestamp=none "$@"; }
+  sign_exe() { sign "$@"; }
+else
+  echo "Assinatura: $SIGN_ID (hardened runtime)"
+  # carimbo de tempo da Apple e hardened runtime são exigidos pela notarização
+  sign() { codesign --force --sign "$SIGN_ID" --timestamp --options runtime "$@"; }
+  # executáveis recebem os entitlements (o principal e qualquer outro executável do bundle)
+  sign_exe() { sign --entitlements "$ENTITLEMENTS" "$@"; }
+fi
 
 # lista caminhos do mais profundo para o mais raso (compatível com o Bash 3.2 do macOS)
 deepest_first() { awk -F/ '{ print NF "\t" $0 }' | sort -t "$(printf '\t')" -k1,1nr -k2 | cut -f2-; }
@@ -102,6 +140,7 @@ N_BIN=0
 while IFS= read -r f; do
   [ "$f" = "$MAIN_EXE" ] && continue
   case "$(file -b "$f")" in
+    *Mach-O*executable*) sign_exe "$f"; N_BIN=$((N_BIN+1)) ;;
     *Mach-O*) sign "$f"; N_BIN=$((N_BIN+1)) ;;
   esac
 done < <(find "$APP/Contents/Frameworks" "$APP/Contents/MacOS" "$APP/Contents/Resources" -type f 2>/dev/null | deepest_first)
@@ -113,11 +152,38 @@ while IFS= read -r b; do
 done < <(find "$APP/Contents" -type d \( -name '*.framework' -o -name '*.bundle' -o -name '*.app' -o -name '*.appex' -o -name '*.xpc' \) 2>/dev/null | deepest_first)
 
 # 3) por último, o próprio .app (assina o executável principal e sela os recursos)
-sign "$APP"
+sign_exe "$APP"
 echo "Assinados: $N_BIN binários, $N_BUNDLE bundles internos e o app"
 
 # --deep aqui é só na verificação (continua suportado); --strict pega symlinks e bundles inválidos
 codesign --verify --deep --strict "$APP"
+
+# ---------------------------------------------------------------- notarização
+# submete, espera e, se a Apple recusar, mostra o log com o motivo de cada arquivo
+notarize() {
+  local file="$1" out id status
+  echo "Notarizando $(basename "$file")…"
+  out=$(xcrun notarytool submit "$file" "${NOTARY[@]}" --wait --timeout 60m --output-format json) || true
+  id=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))' 2>/dev/null || true)
+  status=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))' 2>/dev/null || true)
+  echo "  id=${id:-?} status=${status:-?}"
+  if [ "$status" != "Accepted" ]; then
+    echo "$out" >&2
+    [ -n "$id" ] && xcrun notarytool log "$id" "${NOTARY[@]}" >&2 || true
+    echo "Erro: a Apple não aceitou $(basename "$file") (status: ${status:-sem resposta})." >&2
+    exit 1
+  fi
+}
+
+if [ "$NOTARIZE" = "1" ]; then
+  ditto -c -k --keepParent "$APP" "$WORK/notarize-app.zip"
+  notarize "$WORK/notarize-app.zip"
+  rm -f "$WORK/notarize-app.zip"
+  xcrun stapler staple "$APP"
+  xcrun stapler validate "$APP"
+  codesign --verify --deep --strict "$APP"
+  spctl --assess --type execute --verbose=2 "$APP"
+fi
 
 # ---------------------------------------------------------------- .zip e .dmg (gerados no disco interno)
 OUT="$WORK/out"
@@ -128,15 +194,25 @@ DMG="$OUT/$BASENAME.dmg"
 STAGE="$WORK/dmg"
 mkdir -p "$STAGE"
 ditto "$APP" "$STAGE/$APP_NAME.app"
-cp "assets/Leia-me · Read me.txt" "$STAGE/"
+# build notarizado abre direto; o ad-hoc leva o passo a passo do "Abrir Mesmo Assim" e o atalho dos Ajustes
+if [ "$NOTARIZE" = "1" ]; then
+  README_SRC="assets/Leia-me · Read me.txt"
+  BG_STEM="dmg_background"
+  LINK_ICON=()
+else
+  README_SRC="assets/Leia-me-adhoc.txt"
+  BG_STEM="dmg_background_adhoc"
+  # atalho que abre Ajustes do Sistema > Privacidade e Segurança (gerado aqui, no formato que o Finder lê)
+  LINK="$STAGE/Abrir Ajustes de Segurança.webloc"
+  /usr/libexec/PlistBuddy -c "Add :URL string x-apple.systempreferences:com.apple.preference.security?Security" "$LINK" >/dev/null
+  LINK_ICON=(--icon "Abrir Ajustes de Segurança.webloc" 340 520 --hide-extension "Abrir Ajustes de Segurança.webloc")
+fi
+cp "$README_SRC" "$STAGE/Leia-me · Read me.txt"
 xattr -c "$STAGE/Leia-me · Read me.txt" 2>/dev/null || true
-# atalho que abre Ajustes do Sistema > Privacidade e Segurança (gerado aqui, no formato que o Finder lê)
-LINK="$STAGE/Abrir Ajustes de Segurança.webloc"
-/usr/libexec/PlistBuddy -c "Add :URL string x-apple.systempreferences:com.apple.preference.security?Security" "$LINK" >/dev/null
 if command -v create-dmg >/dev/null 2>&1; then
-  BG="$ROOT/assets/dmg_background.png"
-  if [ -f assets/dmg_background@2x.png ]; then
-    tiffutil -cathidpicheck assets/dmg_background.png assets/dmg_background@2x.png -out "$WORK/dmg_background.tiff" >/dev/null
+  BG="$ROOT/assets/$BG_STEM.png"
+  if [ -f "assets/$BG_STEM@2x.png" ]; then
+    tiffutil -cathidpicheck "assets/$BG_STEM.png" "assets/$BG_STEM@2x.png" -out "$WORK/dmg_background.tiff" >/dev/null
     BG="$WORK/dmg_background.tiff"
   fi
   VOLICON=()
@@ -150,7 +226,7 @@ if command -v create-dmg >/dev/null 2>&1; then
       --icon "$APP_NAME.app" 170 200 --hide-extension "$APP_NAME.app" \
       --app-drop-link 510 200 \
       --icon "Leia-me · Read me.txt" 600 52 \
-      --icon "Abrir Ajustes de Segurança.webloc" 340 520 --hide-extension "Abrir Ajustes de Segurança.webloc" \
+      ${LINK_ICON[@]+"${LINK_ICON[@]}"} \
       --no-internet-enable "$@" \
       "$DMG" "$STAGE" >/dev/null
   }
@@ -160,6 +236,18 @@ else
   echo "create-dmg não encontrado (brew install create-dmg): gerando DMG simples, sem layout." >&2
   ln -s /Applications "$STAGE/Aplicativos"
   hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+fi
+
+# o .dmg também é assinado e notarizado (o ticket grampeado vale mesmo sem internet)
+if [ "$SIGN_ID" != "-" ]; then
+  codesign --force --sign "$SIGN_ID" --timestamp "$DMG"
+  codesign --verify --strict "$DMG"
+fi
+if [ "$NOTARIZE" = "1" ]; then
+  notarize "$DMG"
+  xcrun stapler staple "$DMG"
+  xcrun stapler validate "$DMG"
+  spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
 fi
 
 # ---------------------------------------------------------------- instalar (a partir da cópia no disco interno)

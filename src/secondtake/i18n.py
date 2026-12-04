@@ -326,17 +326,13 @@ CATALOG: dict[str, tuple[str, str]] = {
         'Second Take — recuperação de clipes de câmera corrompidos\n'
         'Baixe o instalador (.dmg): {url}\n\n'
         '1. Abra o .dmg e arraste o Second Take para Aplicativos.\n'
-        '2. Abra o app. O Mac vai avisar que não conseguiu verificar o app: feche o aviso (não mova para o Lixo).\n'
-        '3. Ajustes do Sistema > Privacidade e Segurança > role até o fim > Abrir Mesmo Assim.\n'
-        'Pronto, só precisa fazer isso uma vez.\n'
-        '(Ou no Terminal: xattr -cr "/Applications/Second Take.app")',
+        '2. Abra o app pela pasta Aplicativos ou pelo Launchpad.\n'
+        'O app é assinado e notarizado pela Apple: abre direto, sem passar pelos Ajustes de Segurança.',
         'Second Take — recovery for corrupted camera clips\n'
         'Download the installer (.dmg): {url}\n\n'
         '1. Open the .dmg and drag Second Take to Applications.\n'
-        '2. Open the app. macOS will say it could not verify the app: close the warning (don\'t move it to the Trash).\n'
-        '3. System Settings > Privacy & Security > scroll to the bottom > Open Anyway.\n'
-        'That\'s it, you only need to do this once.\n'
-        '(Or in Terminal: xattr -cr "/Applications/Second Take.app")'),
+        '2. Open the app from the Applications folder or from Launchpad.\n'
+        'The app is signed and notarized by Apple: it opens right away, no trip to Privacy & Security needed.'),
 
     'install.help_win': (
         'Second Take — recuperação de clipes de câmera corrompidos\n'

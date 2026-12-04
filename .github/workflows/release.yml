@@ -1,6 +1,7 @@
 name: release
 
-# Tag v*: gera o app do macOS e do Windows, abre cada um com o teste de fumaça e só então
+# Tag v*: gera o app do macOS (assinado com Developer ID e notarizado pela Apple) e do Windows,
+# abre cada um com o teste de fumaça e só então
 # publica a release com todos os arquivos + SHA256SUMS.txt. Se um dos sistemas falhar,
 # nada é publicado (antes, a release saía como Latest só com os arquivos do Mac).
 # Dependências: requirements-build.txt (versões + hashes). Actions fixadas por SHA (tag no comentário).
@@ -23,12 +24,66 @@ jobs:
       - run: brew install ffmpeg create-dmg
       - run: python -m pip install --require-hashes -r requirements-build.txt && python -m pip install --no-deps -e .
       - run: python -m pytest -q
-      - run: scripts/build_macos.sh
+      - name: Certificado Developer ID e API key do notarytool
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          for v in MACOS_CERT_P12 MACOS_CERT_PASSWORD APPLE_TEAM_ID APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
+            [ -n "${!v}" ] || { echo "::error::Secret $v não cadastrado (Settings > Secrets and variables > Actions)"; exit 1; }
+          done
+          SECRETS="$RUNNER_TEMP/apple"
+          mkdir -m 700 -p "$SECRETS"
+          # keychain temporário só para este job (apagado no passo final)
+          KC="$SECRETS/build.keychain-db"
+          KC_PASS=$(openssl rand -hex 24)
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          printf '%s' "$MACOS_CERT_P12" | base64 --decode > "$SECRETS/cert.p12"
+          security import "$SECRETS/cert.p12" -k "$KC" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$SECRETS/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          # identidade pelo hash SHA-1, conferindo o Team ID (evita pegar outro certificado por engano)
+          ID=$(security find-identity -v -p codesigning "$KC" | awk -v t="($APPLE_TEAM_ID)" '/Developer ID Application/ && index($0, t) { print $2; exit }')
+          [ -n "$ID" ] || { security find-identity -v -p codesigning "$KC"; echo "::error::Nenhum certificado Developer ID Application do time $APPLE_TEAM_ID no .p12"; exit 1; }
+          # a .p8 pode vir em texto (BEGIN PRIVATE KEY) ou em base64
+          if printf '%s' "$APPLE_API_KEY_P8" | grep -q 'BEGIN PRIVATE KEY'; then
+            printf '%s\n' "$APPLE_API_KEY_P8" > "$SECRETS/AuthKey.p8"
+          else
+            printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$SECRETS/AuthKey.p8"
+          fi
+          chmod 600 "$SECRETS/AuthKey.p8"
+          {
+            echo "SECONDTAKE_SIGN_ID=$ID"
+            echo "SECONDTAKE_REQUIRE_NOTARIZATION=1"
+            echo "APPLE_API_KEY_PATH=$SECRETS/AuthKey.p8"
+            echo "APPLE_API_KEY_ID=$APPLE_API_KEY_ID"
+            echo "APPLE_API_ISSUER_ID=$APPLE_API_ISSUER_ID"
+            echo "SECONDTAKE_KEYCHAIN=$KC"
+          } >> "$GITHUB_ENV"
+      - name: Build, assinatura e notarização
+        run: scripts/build_macos.sh
       - name: Teste de fumaça (app do .zip distribuído)
         run: |
           SMOKE=$(mktemp -d)
           ditto -x -k dist/SecondTake-*-macOS-*.zip "$SMOKE"
+          # o app do .zip tem de sair assinado com Developer ID, notarizado e com o ticket grampeado
+          codesign --verify --deep --strict "$SMOKE/Second Take.app"
+          xcrun stapler validate "$SMOKE/Second Take.app"
+          spctl --assess --type execute --verbose=2 "$SMOKE/Second Take.app"
+          xcrun stapler validate dist/SecondTake-*-macOS-*.dmg
           python scripts/smoke_test.py "$SMOKE/Second Take.app/Contents/MacOS/Second Take"
+      - name: Apagar keychain e chave
+        if: always()
+        run: |
+          [ -n "${SECONDTAKE_KEYCHAIN:-}" ] && security delete-keychain "$SECONDTAKE_KEYCHAIN" || true
+          rm -rf "$RUNNER_TEMP/apple"
       - run: python scripts/make_samples.py dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

@@ -1,4 +1,4 @@
-"""Gera os assets visuais: ícone do app (1024 px) e fundo da janela do DMG (1x e 2x).
+"""Gera os assets visuais: ícone do app (1024 px) e fundos da janela do DMG (1x e 2x, notarizado e ad-hoc).
 
 Uso: python3 scripts/make_assets.py   (requer Pillow e a fonte Inter, se disponível)
 """
@@ -89,8 +89,12 @@ def icon():
     return out
 
 
-def dmg_background(scale):
-    """Fundo bilíngue da janela do instalador: ícones no alto, passos em PT e EN embaixo."""
+def dmg_background(scale, notarized=True):
+    """Fundo bilíngue da janela do instalador: ícones no alto, passos em PT e EN embaixo.
+
+    notarized=True: build assinado com Developer ID e notarizado (release), abre direto.
+    notarized=False: build ad-hoc (local), explica o "Abrir Mesmo Assim" e o atalho dos Ajustes.
+    """
     W, H = 680 * scale, 580 * scale
     img = Image.new('RGB', (W, H), BG)
     d = ImageDraw.Draw(img)
@@ -103,34 +107,55 @@ def dmg_background(scale):
     d.line([(255 * s, y), (420 * s, y)], fill=(190, 190, 185), width=4 * s)
     d.polygon([(420 * s, y - 12 * s), (440 * s, y), (420 * s, y + 12 * s)], fill=(190, 190, 185))
     # caixa de instruções, duas colunas
+    box_h = 128 if notarized else 168
     bx, by, bw = 40 * s, 296 * s, W - 80 * s
-    d.rounded_rectangle([bx, by, bx + bw, by + 168 * s], radius=12 * s, fill=(255, 255, 255),
+    d.rounded_rectangle([bx, by, bx + bw, by + box_h * s], radius=12 * s, fill=(255, 255, 255),
                         outline=(226, 226, 222), width=max(1, s))
-    d.line([(bx + bw // 2, by + 16 * s), (bx + bw // 2, by + 132 * s)], fill=(232, 232, 228), width=max(1, s))
-    cols = [
-        ('Na primeira vez que abrir', [
-            '1. O Mac avisa que não verificou o app:',
-            '    feche o aviso (não mova para o Lixo).',
-            '2. Duplo clique em “Abrir Ajustes de',
-            '    Segurança” abaixo › Abrir Mesmo Assim.',
-            '3. Pronto. Só precisa fazer uma vez.',
-        ]),
-        ('The first time you open it', [
-            '1. macOS says it could not verify the app:',
-            '    close it (don’t move it to the Trash).',
-            '2. Double-click “Abrir Ajustes de',
-            '    Segurança” below › Open Anyway.',
-            '3. Done. You only need to do this once.',
-        ]),
-    ]
+    d.line([(bx + bw // 2, by + 16 * s), (bx + bw // 2, by + (box_h - 36) * s)], fill=(232, 232, 228),
+           width=max(1, s))
+    if notarized:
+        cols = [
+            ('Como instalar', [
+                '1. Arraste o Second Take para Aplicativos.',
+                '2. Abra pela pasta Aplicativos',
+                '    ou pelo Launchpad.',
+            ]),
+            ('How to install', [
+                '1. Drag Second Take to Applications.',
+                '2. Open it from the Applications folder',
+                '    or from Launchpad.',
+            ]),
+        ]
+    else:
+        cols = [
+            ('Na primeira vez que abrir', [
+                '1. O Mac avisa que não verificou o app:',
+                '    feche o aviso (não mova para o Lixo).',
+                '2. Duplo clique em “Abrir Ajustes de',
+                '    Segurança” abaixo › Abrir Mesmo Assim.',
+                '3. Pronto. Só precisa fazer uma vez.',
+            ]),
+            ('The first time you open it', [
+                '1. macOS says it could not verify the app:',
+                '    close it (don’t move it to the Trash).',
+                '2. Double-click “Abrir Ajustes de',
+                '    Segurança” below › Open Anyway.',
+                '3. Done. You only need to do this once.',
+            ]),
+        ]
     for ci, (title, lines) in enumerate(cols):
         x = bx + 18 * s + ci * (bw // 2)
         d.text((x, by + 14 * s), title, font=font(13 * s, 'SemiBold'), fill=INK)
         for i, ln in enumerate(lines):
             d.text((x, by + (40 + i * 20) * s), ln, font=font(11 * s, 'Regular'), fill=INK)
-    d.text((bx + 18 * s, by + 144 * s), 'Terminal:  xattr -cr "/Applications/Second Take.app"',
-           font=font(10 * s, 'Regular'), fill=MUTED)
-    name = 'dmg_background.png' if scale == 1 else 'dmg_background@2x.png'
+    if notarized:
+        d.text((bx + 18 * s, by + (box_h - 24) * s), 'Notarizado pela Apple  ·  Notarized by Apple',
+               font=font(10 * s, 'Regular'), fill=MUTED)
+    else:
+        d.text((bx + 18 * s, by + 144 * s), 'Terminal:  xattr -cr "/Applications/Second Take.app"',
+               font=font(10 * s, 'Regular'), fill=MUTED)
+    stem = 'dmg_background' if notarized else 'dmg_background_adhoc'
+    name = f'{stem}.png' if scale == 1 else f'{stem}@2x.png'
     img.save(os.path.join(OUT, name), dpi=(72 * scale, 72 * scale))
 
 
@@ -152,7 +177,8 @@ def social_preview():
 if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
     icon()
-    dmg_background(1)
-    dmg_background(2)
+    for notarized in (True, False):
+        dmg_background(1, notarized)
+        dmg_background(2, notarized)
     social_preview()
     print('assets gerados em', os.path.abspath(OUT))
